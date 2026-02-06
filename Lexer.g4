@@ -8,7 +8,7 @@ BREAK:      'break';
 RETURN:     'return';
 TRUE:       'true';
 FALSE:      'false';
-TYPE_INT:   'int'; 
+INT:        'int'; 
 VOID:       'void';
 BOOLEAN:    'boolean';
 
@@ -39,15 +39,30 @@ COMMA:      ',';
 ID: [a-zA-Z_] [a-zA-Z0-9_]* ;
 
 // integer literals
-INT_LITERAL: '0' | [1-9] [0-9]* ;
+NUMBER: [0-9]+ ;
 
 // string literals
-// Only the character escapes \b, \f, \t, \r, \n, \', \", \\ need to be supported.
-STRING_LITERAL: '"' ( ~["\\] | '\\' [bfnrt"'\\] )* '"' ;
-// match anything within a string, if its not a quote or backslash, accept, if it is then move to the right and check
+STRING_LITERAL: '"' ( ~["\\\r\n] | ESCAPE )* '"' ;
+// need to handle errors for unfinished strings and newlines in strings
+UNFINISHED_STRING: '"' ( ~["\\\r\n] | ESCAPE )* {
+    import util;
+    util.error("EOF in string", self.line);
+} ;
+NEWLINE_IN_STRING: '"' ( ~[\\\r\n"] | ESCAPE )* '\n' {
+    import util
+    util.error("NL in string", self.line)
+};
+
+fragment ESCAPE: '\\' [bfnrt"'\\]; // fragment for escape sequences
 
 // comments
-COMMENT: '//' ~[\n\r]* -> skip ;
+COMMENT: '//' ~[\r\n]* -> skip ;
 
 // whitespace
 WHITESPACE: [ \n\t\r\f]+ -> skip;
+
+DEFAULT: . {
+    import util;
+    util.warning('unknown char', self.line);
+    self.skip();
+};
