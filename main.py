@@ -15,6 +15,14 @@ class MyWarningListener(ErrorListener):
     def syntaxError(self, recognizer, offendingSymbol, line, col, msg, e):
         util.warning('unknown char', line)
 
+def sanitize(text):
+    result = ""
+    for char in text:
+        if char == '\\': result += '\\\\'
+        elif char == "'": result += "\\'"
+        elif char == '\0': result += "\\x00"
+        else: result += char
+    return result
 
 if __name__ == '__main__':
     # check command line args
@@ -42,6 +50,7 @@ if __name__ == '__main__':
             break
 
         util.reset_warnings() # reset warnings for each token
-        token_name = scanner.symbolicNames[t.type] # get token name from symbolic names
+        token_name = scanner.symbolicNames[t.type]
+        sanitized_text = sanitize(t.text) 
         
-        print(f"{token_name} @ line {t.line}, attr '{t.text}'") 
+        print(f"{token_name} @ line {t.line}, attr '{sanitized_text}'") 

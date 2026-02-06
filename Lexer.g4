@@ -35,7 +35,7 @@ RBRACE:     '}';
 SEMI:       ';';
 COMMA:      ',';
 
-// Identifiers. Must start with an alphabetic character (or underscore); may be followed by any number of alphanumeric characters (or underscores)
+// identifiers 
 ID: [a-zA-Z_] [a-zA-Z0-9_]* ;
 
 // integer literals
@@ -44,7 +44,7 @@ NUMBER: [0-9]+ ;
 // string literals
 STRING: '"' ( ~["\\\r\n] | ESCAPE )* '"' ;
 
-// bad escape sequences 
+// bad escape sequences, anything that starts with a backslash that follows it up with non-valid escape character
 BAD_ESCAPE: '"' ( ~[\\\r\n"] | ESCAPE )* '\\' . {
     import util
     util.error("bad escape in string", self.line) 
