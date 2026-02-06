@@ -42,17 +42,31 @@ ID: [a-zA-Z_] [a-zA-Z0-9_]* ;
 NUMBER: [0-9]+ ;
 
 // string literals
-STRING_LITERAL: '"' ( ~["\\\r\n] | ESCAPE )* '"' ;
-// need to handle errors for unfinished strings and newlines in strings
-UNFINISHED_STRING: '"' ( ~["\\\r\n] | ESCAPE )* {
-    import util;
-    util.error("EOF in string", self.line);
-} ;
-// self.line - 1 because the newline is on the next line - want error on the line where it starts
+STRING: '"' ( ~["\\\r\n] | ESCAPE )* '"' ;
+
+// bad escape sequences 
+BAD_ESCAPE: '"' ( ~[\\\r\n"] | ESCAPE )* '\\' . {
+    import util
+    util.error("bad escape in string", self.line) 
+};
+
+// handle newlines in strings, report error on the line where the string starts, not the next line
 NEWLINE_IN_STRING: '"' ( ~[\\\r\n"] | ESCAPE )* '\n' {
     import util
     util.error("NL in string", self.line - 1) 
 };
+
+// handle carriage returns in strings
+CARRIAGE_RETURN_IN_STRING: '"' ( ~[\\\r\n"] | ESCAPE )* '\r' {
+    import util
+    util.error("CR in string", self.line) 
+};
+
+// handle EOF in string
+UNFINISHED_STRING: '"' ( ~["\\\r\n] | ESCAPE )* {
+    import util;
+    util.error("EOF in string", self.line);
+} ;
 
 fragment ESCAPE: '\\' [bfnrt"'\\]; // fragment for escape sequences
 
@@ -62,6 +76,7 @@ COMMENT: '//' ~[\r\n]* -> skip ;
 // whitespace
 WHITESPACE: [ \n\t\r\f]+ -> skip;
 
+// catch-all for unknown characters
 DEFAULT: . {
     import util;
     util.warning('unknown char', self.line);

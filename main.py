@@ -17,11 +17,12 @@ class MyWarningListener(ErrorListener):
 
 
 if __name__ == '__main__':
+    # check command line args
     if len(sys.argv) != 2:
         print(f'usage: python3 {sys.argv[0]} file', file=sys.stderr)
         sys.exit(1)
     
-    filename = sys.argv[1]
+    filename = sys.argv[1] # get filename from command line
     
     # create input stream from file
     fstream = antlr4.FileStream(filename, encoding='latin-1')
@@ -40,7 +41,7 @@ if __name__ == '__main__':
             print(f"<EOF> @ line {t.line}, attr '<EOF>'")
             break
 
-        util.reset_warnings()
-        token_name = scanner.symbolicNames[t.type]
+        util.reset_warnings() # reset warnings for each token
+        token_name = scanner.symbolicNames[t.type] # get token name from symbolic names
         
-        print(f"{token_name} @ line {t.line}, attr '{t.text}'")
+        print(f"{token_name} @ line {t.line}, attr '{t.text}'") 
