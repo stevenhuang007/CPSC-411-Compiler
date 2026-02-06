@@ -47,7 +47,7 @@ STRING: '"' ( ~["\\\r\n] | ESCAPE )* '"' ;
 // bad escape sequences, anything that starts with a backslash that follows it up with non-valid escape character
 BAD_ESCAPE: '"' ( ~[\\\r\n"] | ESCAPE )* '\\' . {
     import util
-    util.error("bad escape in string", self.line) 
+    util.error("bad escape in string", self.line - 1) 
 };
 
 // handle newlines in strings, report error on the line where the string starts, not the next line
