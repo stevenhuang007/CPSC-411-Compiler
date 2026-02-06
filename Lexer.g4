@@ -66,7 +66,7 @@ CARRIAGE_RETURN_IN_STRING: '"' ( ~[\\\r\n"] | ESCAPE )* '\r' {
 UNFINISHED_STRING: '"' ( ~["\\\r\n] | ESCAPE )* {
     import util;
     util.error("EOF in string", self.line);
-} ;
+};
 
 fragment ESCAPE: '\\' [bfnrt"'\\]; // fragment for escape sequences
 

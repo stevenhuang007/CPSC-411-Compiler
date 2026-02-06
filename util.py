@@ -16,3 +16,12 @@ def warning(s,line):
 def reset_warnings():
     global warning_count
     warning_count = 0
+
+def sanitize(text):
+    result = ""
+    for char in text:
+        if char == '\\': result += '\\\\'
+        elif char == "'": result += "\\'"
+        elif char == '\0': result += "\\x00"
+        else: result += char
+    return result
