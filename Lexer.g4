@@ -48,9 +48,10 @@ UNFINISHED_STRING: '"' ( ~["\\\r\n] | ESCAPE )* {
     import util;
     util.error("EOF in string", self.line);
 } ;
+// self.line - 1 because the newline is on the next line - want error on the line where it starts
 NEWLINE_IN_STRING: '"' ( ~[\\\r\n"] | ESCAPE )* '\n' {
     import util
-    util.error("NL in string", self.line)
+    util.error("NL in string", self.line - 1) 
 };
 
 fragment ESCAPE: '\\' [bfnrt"'\\]; // fragment for escape sequences
