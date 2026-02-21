@@ -9,6 +9,8 @@ import util
 import antlr4
 from Lexer import Lexer
 from antlr4.error.ErrorListener import ErrorListener
+from Parser import Parser
+# import cpsc411  // forgot how this import went
 
 # class to handle warnings
 class MyWarningListener(ErrorListener):
@@ -45,3 +47,18 @@ if __name__ == '__main__':
         sanitized_text = util.sanitize(t.text) 
         
         print(f"{token_name} @ line {t.line}, attr '{sanitized_text}'") 
+    
+    # tstream = antlr4.CommonTokenStream(scanner) # create token stream from scanner
+    # parser = Parser(tstream) # create parser instance
+    # parser.removeErrorListeners() # remove default error listeners
+    # parser.addErrorListener(MyWarningListener()) # add our warning listener
+
+    # cst = parser.start() # start parsing and get the CST
+
+    # ast = shaper.shapetree(cst) # shape the CST into an AST
+    # print(ast)
+
+    # AST can be rendered in an X11 window
+    # view = cpsc411.ASTView(ast)
+    # view.png('ast.png') # save AST as PNG
+

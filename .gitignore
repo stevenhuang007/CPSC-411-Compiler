@@ -6,4 +6,5 @@
 !Lexer.g4
 !main.py
 !util.py
+!Parser.g4
 !.gitignore
