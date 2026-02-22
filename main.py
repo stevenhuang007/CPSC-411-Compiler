@@ -10,12 +10,87 @@ import antlr4
 from Lexer import Lexer
 from antlr4.error.ErrorListener import ErrorListener
 from Parser import Parser
-# import cpsc411  // forgot how this import went
+import cpsc411
+
+SHAPESPEC = '''
+// Passthroughs
+type / 1       : $1
+identifier / 1 : $1
+
+// Global Declarations
+variabledeclaration / 3 : globVarDecl($1, $2)
+globaldeclaration / 1 : $1
+globaldeclarations / 1 : program($1)
+globaldeclarations / 2 : $1 +($2)
+
+// Functions and Parameters
+functiondeclarator / 3 : functiondeclarator($1)
+functiondeclarator / 4 : functiondeclarator($1, $3)
+functionheader / 2 : functionheader($1, $2)
+functiondeclaration / 2 : funcDecl($1, $2)
+mainfunctiondeclarator / 3 : mainfunctiondeclarator($1)
+mainfunctiondeclarator / 4 : mainfunctiondeclarator($1, $3)
+mainfunctiondeclaration / 2 : maindecl($1, $2)
+formalparameter / 2 : formal($1, $2)
+formalparameterlist / 1 : formals($1)
+formalparameterlist / 3 : $1 +($3)
+
+// Blocks and Statements
+block / 2: block
+block / 3 : block($2)
+blockstatement / 1 : $1
+blockstatements / 1 : blockstatements($1)
+blockstatements / 2 : $1 +($2)
+
+// Statements
+// 1 child
+statement / 1 with ';' : nullStmt
+statement / 1 : $1
+
+// 2 children
+statement / 2 with 'return' : returnStmt
+statement / 2 with 'break' : breakStmt
+
+// 3 children
+statement / 3 with 'return' : returnStmt($2)
+
+// 5+ children
+statement / 5 with 'if' : ifStmt($3, $5)
+statement / 7 with 'if' : ifElseStmt($3, $5, $7)
+statement / 5 with 'while' : whileStmt($3, $5)
+
+
+// Expressions
+literal / 1 : $1
+primary / 1 : $1
+postfixexpression / 1 : $1
+unaryexpression / 1 : $1
+multiplicativeexpression / 1 : $1
+additiveexpression / 1 : $1
+relationalexpression / 1 : $1
+equalityexpression / 1 : $1
+conditionalandexpression / 1 : $1
+conditionalorexpression / 1 : $1
+assignmentexpression / 1 : $1
+expression / 1 : $1
+
+// Start
+start: $1
+'''
 
 # class to handle warnings
 class MyWarningListener(ErrorListener):
     def syntaxError(self, recognizer, offendingSymbol, line, col, msg, e):
         util.warning('unknown char', line)
+
+# class to handle parser errors
+class MyErrorListener(ErrorListener):
+    def syntaxError(self, recognizer, offendingSymbol, line, col, msg, e):
+        util.error(msg, line)
+
+class MyASTView(cpsc411.ASTView):
+    def v_lineno(self, lineno):
+        return f'line {lineno}'
 
 if __name__ == '__main__':
     # check command line args
@@ -35,30 +110,31 @@ if __name__ == '__main__':
     scanner.removeErrorListeners()
     scanner.addErrorListener(MyWarningListener())
 
-    # print tokens, calling scanner directly
-    while (t := scanner.nextToken()):
-        # stop at EOF
-        if t.type == t.EOF:
-            print(f"<EOF> @ line {t.line}, attr '<EOF>'")
-            break
+    # # print tokens, calling scanner directly
+    # while (t := scanner.nextToken()):
+    #     # stop at EOF
+    #     if t.type == t.EOF:
+    #         print(f"<EOF> @ line {t.line}, attr '<EOF>'")
+    #         break
 
-        util.reset_warnings() # reset warnings for each token
-        token_name = scanner.symbolicNames[t.type]
-        sanitized_text = util.sanitize(t.text) 
+    #     util.reset_warnings() # reset warnings for each token
+    #     token_name = scanner.symbolicNames[t.type]
+    #     sanitized_text = util.sanitize(t.text) 
         
-        print(f"{token_name} @ line {t.line}, attr '{sanitized_text}'") 
+    #     print(f"{token_name} @ line {t.line}, attr '{sanitized_text}'") 
     
-    # tstream = antlr4.CommonTokenStream(scanner) # create token stream from scanner
-    # parser = Parser(tstream) # create parser instance
-    # parser.removeErrorListeners() # remove default error listeners
-    # parser.addErrorListener(MyWarningListener()) # add our warning listener
+    tstream = antlr4.CommonTokenStream(scanner) # create token stream from scanner
+    parser = Parser(tstream) # create parser instance
+    parser.removeErrorListeners() # remove default error listeners
+    parser.addErrorListener(MyErrorListener()) # add our error listener
 
-    # cst = parser.start() # start parsing and get the CST
+    cst = parser.start() # start parsing and get the CST
 
-    # ast = shaper.shapetree(cst) # shape the CST into an AST
-    # print(ast)
+    shaper = cpsc411.ASTShaper(SHAPESPEC) # create a shaper instance
 
-    # AST can be rendered in an X11 window
-    # view = cpsc411.ASTView(ast)
-    # view.png('ast.png') # save AST as PNG
+    ast = shaper.shapetree(cst) # shape the CST into an AST
+    print(ast)
+
+    view = cpsc411.ASTView(ast)
+    view.png('ast.png') # save AST as PNG
 
