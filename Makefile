@@ -1,5 +1,5 @@
 ANTLR = ~aycock/411/bin/cpsc411-antlr4
-all: Parser.py Lexer.py
+all: Lexer.py Parser.py
 
 Parser.py: Parser.g4 Lexer.tokens
 	$(ANTLR) Parser.g4
