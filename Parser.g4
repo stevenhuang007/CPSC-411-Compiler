@@ -73,7 +73,7 @@ blockstatement          : variabledeclaration
 
 statement               : block
                         | ';'
-                        | statementexpression ';'
+                        | expression ';'
                         | BREAK ';'
                         | RETURN expression ';'
                         | RETURN ';'

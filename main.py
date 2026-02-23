@@ -28,12 +28,19 @@ functiondeclarator / 3 : functiondeclarator($1)
 functiondeclarator / 4 : functiondeclarator($1, $3)
 functionheader / 2 : functionheader($1, $2)
 functiondeclaration / 2 : funcDecl($1, $2)
+
 mainfunctiondeclarator / 3 : mainfunctiondeclarator($1)
 mainfunctiondeclarator / 4 : mainfunctiondeclarator($1, $3)
 mainfunctiondeclaration / 2 : maindecl($1, $2)
+
 formalparameter / 2 : formal($1, $2)
 formalparameterlist / 1 : formals($1)
 formalparameterlist / 3 : $1 +($3)
+
+functioninvocation / 4 : funcCall($1, $3)
+functioninvocation / 3 : funcCall($1)
+argumentlist / 1 : actuals($1)
+argumentlist / 3 : $1 +($3)
 
 // Blocks and Statements
 block / 2: block
@@ -50,6 +57,7 @@ statement / 1 : $1
 // 2 children
 statement / 2 with 'return' : returnStmt
 statement / 2 with 'break' : breakStmt
+statement / 2 : exprStmt($1)
 
 // 3 children
 statement / 3 with 'return' : returnStmt($2)
@@ -61,21 +69,42 @@ statement / 5 with 'while' : whileStmt($3, $5)
 
 
 // Expressions
+statementexpression / 1 : $1
+
 literal / 1 : $1
+
 primary / 1 : $1
+primary / 3 : $2
+
 postfixexpression / 1 : $1
 unaryexpression / 1 : $1
+
 multiplicativeexpression / 1 : $1
+multiplicativeexpression / 3 with '*' : MUL($1, $3)
+multiplicativeexpression / 3 with '/' : DIV($1, $3)
+
 additiveexpression / 1 : $1
+additiveexpression / 3 with '+' : ADD($1, $3)
+additiveexpression / 3 with '-' : SUB($1, $3)
+
+unaryexpression / 2 with '-' : UMINUS($2)
+
+equalityexpression / 3 with '==' : EQ($1, $3)
+equalityexpression / 3 with '!=' : NEQ($1, $3)
+
 relationalexpression / 1 : $1
 equalityexpression / 1 : $1
 conditionalandexpression / 1 : $1
 conditionalorexpression / 1 : $1
+
 assignmentexpression / 1 : $1
+assignment / 3 with '=' : ASSIGN($1, $3)
+
 expression / 1 : $1
 
 // Start
-start: $1
+start / 1: program
+start / 2: $1
 '''
 
 # class to handle warnings
@@ -101,7 +130,11 @@ if __name__ == '__main__':
     filename = sys.argv[1] # get filename from command line
     
     # create input stream from file
-    fstream = antlr4.FileStream(filename, encoding='latin-1')
+    try:
+        fstream = antlr4.FileStream(filename, encoding='latin-1')
+    except FileNotFoundError:
+        print(f'{filename}: No such file or directory')
+        sys.exit(1)
 
     # give input stream to a new scanner instance
     scanner = Lexer(fstream)
