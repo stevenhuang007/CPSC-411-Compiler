@@ -142,19 +142,6 @@ if __name__ == '__main__':
     # remove any existing error listeners and add ours
     scanner.removeErrorListeners()
     scanner.addErrorListener(MyWarningListener())
-
-    # # print tokens, calling scanner directly
-    # while (t := scanner.nextToken()):
-    #     # stop at EOF
-    #     if t.type == t.EOF:
-    #         print(f"<EOF> @ line {t.line}, attr '<EOF>'")
-    #         break
-
-    #     util.reset_warnings() # reset warnings for each token
-    #     token_name = scanner.symbolicNames[t.type]
-    #     sanitized_text = util.sanitize(t.text) 
-        
-    #     print(f"{token_name} @ line {t.line}, attr '{sanitized_text}'") 
     
     tstream = antlr4.CommonTokenStream(scanner) # create token stream from scanner
     parser = Parser(tstream) # create parser instance
