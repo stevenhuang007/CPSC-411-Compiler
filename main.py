@@ -121,6 +121,93 @@ class MyASTView(cpsc411.ASTView):
     def v_lineno(self, lineno):
         return f'line {lineno}'
 
+class LabelTraversal(cpsc411.ASTTraversal):
+    def __init__(self, ast):
+        self.n = 1
+        super().__init__(ast)
+    
+    def default(self, node):
+        node.num = self.n
+        self.n += 1
+
+class LabelView(cpsc411.ASTView):
+    def v_num(self, attr):
+        return f'num={attr}'
+
+class NumTraversal(cpsc411.ASTTraversal):
+    def n_NUMBER(self, node):
+        print(f'seen number node with attr {node.attr}')
+    
+    def n_NUMBER_exit(self, node):
+        print(f'exiting number node with attr {node.attr}')
+
+class SymbolTable:
+    def __init__(self):
+        self.scopes = [{}] # list of dicts, each dict is a scope
+        self._init_predefined()
+
+    def open_scope(self):
+        # pushes a new local scope onto the stack
+        self.scopes.append({})
+    
+    def close_scope(self):
+        # pops the current local scope off the stack
+        if len(self.scopes) > 1:
+            self.scopes.pop()
+        else:
+            raise Exception('Cannot close global scope')
+        
+    def define(self, name, attributes):
+        # defines a new symbol in the current scope
+        top_scope = self.scopes[-1]
+        if name in top_scope:
+            return False # symbol already defined in current scope
+        top_scope[name] = attributes
+        return True
+    
+    def lookup(self, name):
+        # looks up a symbol by name, starting from the current scope and moving outward
+        for scope in reversed(self.scopes):
+            if name in scope:
+                return scope[name]
+        return None # symbol not found
+
+    def _init_predefined(self):
+        # loads the J-- built-in functions into the bottom of the scope
+        self.define("getchar", {'kind': 'func', 'params': [],          'return': 'int'})
+        self.define("halt",    {'kind': 'func', 'params': [],          'return': 'void'})
+        self.define("printb",  {'kind': 'func', 'params': ['boolean'], 'return': 'void'})
+        self.define("printc",  {'kind': 'func', 'params': ['int'],     'return': 'void'})
+        self.define("printi",  {'kind': 'func', 'params': ['int'],     'return': 'void'})
+        self.define("prints",  {'kind': 'func', 'params': ['string'],  'return': 'void'})
+
+class Pass1(cpsc411.ASTTraversal):
+    def __init__(self, ast, symtab):
+        super().__init__(ast)
+        self.symtab = symtab
+        self.main_count = 0  # keep track of how many main declarations we see, should be exactly 1
+
+    def n_globVarDecl(self, node):
+        # catch variable declarations at the global level 
+        var_type = node[0].attr
+        var_name = node[1].attr
+        
+        # try to keep track of the variable in the symbol table
+        success = self.symtab.define(var_name, {'kind': 'var', 'type': var_type})
+        if not success:
+            util.error("An identifier is redefined within the same scope.", node.lineno)
+            sys.exit(1)
+
+    def n_maindecl(self, node):
+        # catches the main function
+        self.main_count += 1
+        
+        # define main in the global symbol table
+        success = self.symtab.define("main", {'kind': 'func', 'params': [], 'return': 'void'})
+        if not success:
+            util.error("Multiple main declarations found.", node.lineno)
+            sys.exit(1)
+
 if __name__ == '__main__':
     # check command line args
     if len(sys.argv) != 2:
@@ -151,10 +238,24 @@ if __name__ == '__main__':
     cst = parser.start() # start parsing and get the CST
 
     shaper = cpsc411.ASTShaper(SHAPESPEC) # create a shaper instance
-
     ast = shaper.shapetree(cst) # shape the CST into an AST
+    
+    symtab = SymbolTable()
+    
+    pass1 = Pass1(ast, symtab)
+    pass1.postorder()
+
+    # check that we saw exactly one main declaration
+    if pass1.main_count == 0:
+        print("error: no main declaration found", file=sys.stderr)
+        sys.exit(1)
+
+    trav = LabelTraversal(ast) 
+    trav.preorder()
+
     print(ast)
 
-    view = cpsc411.ASTView(ast)
-    view.png('ast.png') # save AST as PNG
+    view = LabelView(ast)
+    view.png('ast.png')
+    # view.x11()
 
