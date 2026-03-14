@@ -201,12 +201,114 @@ class Pass1(cpsc411.ASTTraversal):
     def n_maindecl(self, node):
         # catches the main function
         self.main_count += 1
+
+        # check if main has parameters
+        main_declarator = node[0]
+        if len(main_declarator) > 1:
+            util.error("main declaration can't have parameters", node.lineno)
+            sys.exit(1)
         
         # define main in the global symbol table
         success = self.symtab.define("main", {'kind': 'func', 'params': [], 'return': 'void'})
         if not success:
             util.error("Multiple main declarations found.", node.lineno)
             sys.exit(1)
+
+    def n_funcDecl(self, node):
+        # catches regular function declarations
+        func_header = node[0]
+        ret_type = func_header[0].attr
+        
+        func_declarator = func_header[1]
+        func_name = func_declarator[0].attr
+        
+        param_types = []
+     
+        if len(func_declarator) > 1:
+            formals = func_declarator[1]
+            for formal in formals: # iterate directly over the node to get its children
+                param_types.append(formal[0].attr)
+                
+        # Define the function in the symbol table
+        success = self.symtab.define(func_name, {'kind': 'func', 'params': param_types, 'return': ret_type})
+        if not success:
+            util.error("An identifier is redefined within the same scope.", node.lineno)
+            sys.exit(1)
+
+class Pass2(cpsc411.ASTTraversal):
+    def __init__(self, ast, symtab):
+        super().__init__(ast)
+        self.symtab = symtab
+
+    def n_block(self, node):
+        # entering a block { opens a new scope
+        self.symtab.open_scope()
+        
+    def n_block_exit(self, node):
+        # exiting a block } closes the current scope
+        self.symtab.close_scope()
+
+class Pass3(cpsc411.ASTTraversal):
+    def __init__(self, ast, symtab):
+        super().__init__(ast)
+        self.symtab = symtab
+
+    def n_funcCall(self, node):
+        # checks function calls for correct number and types of arguments
+        func_name = node[0].attr
+        
+        # look up the function in the symbol table
+        func_info = self.symtab.lookup(func_name)
+        
+        # if the function doesn't exist, that's a different error 
+        if not func_info or func_info['kind'] != 'func':
+            return
+            
+        # get the expected parameter types from the symbol table
+        expected_params = func_info['params']
+        
+        # get the actual parameter types provided in the call
+        actual_args = node[1] if len(node) > 1 else []
+        
+        # number of arguments doesn't match
+        if len(expected_params) != len(actual_args):
+            util.error("number/type of arguments doesn't match function declaration", node.lineno)
+            sys.exit(1)
+
+class Pass4(cpsc411.ASTTraversal):
+    def __init__(self, ast, symtab):
+        super().__init__(ast)
+        self.symtab = symtab
+
+    def n_funcDecl(self, node):
+        # checks if the function has a return statement if it's non-void
+        func_header = node[0]
+        ret_type = func_header[0].attr
+        func_name = func_header[1][0].attr
+        block_node = node[1]
+        
+        # must have a return statement if the function is non-void
+        if ret_type != 'void':
+            if not self._has_return(block_node):
+                print(f"error: no return statement in non-void function '{func_name}'", file=sys.stderr)
+                sys.exit(1)
+
+    def _has_return(self, node):
+        # helper function to check if a return statement exists anywhere inside a given node 
+        # if it's not an AST node, ignore it
+        if not hasattr(node, 'type'):
+            return False
+            
+        # found a return statement
+        if node.type == 'returnStmt':
+            return True
+            
+        # check all the children of this node
+        for child in node:
+            if self._has_return(child):
+                return True
+                
+        return False
 
 if __name__ == '__main__':
     # check command line args
@@ -249,6 +351,15 @@ if __name__ == '__main__':
     if pass1.main_count == 0:
         print("error: no main declaration found", file=sys.stderr)
         sys.exit(1)
+    
+    pass2 = Pass2(ast, symtab)
+    pass2.preorder() # scope management is top-down, so we want to visit parent nodes before their children.
+
+    pass3 = Pass3(ast, symtab)
+    pass3.postorder() # type checking is bottom-up
+
+    pass4 = Pass4(ast, symtab)
+    pass4.postorder() # return statement checking is also bottom-up
 
     trav = LabelTraversal(ast) 
     trav.preorder()

@@ -56,7 +56,7 @@ formalparameter         : type identifier
 mainfunctiondeclaration : mainfunctiondeclarator block
                         ;
 
-mainfunctiondeclarator  : identifier '(' ')'
+mainfunctiondeclarator  : identifier '(' formalparameterlist ')'
                         ;
 
 block                   : '{' blockstatements '}'
