@@ -195,7 +195,7 @@ class Pass1(cpsc411.ASTTraversal):
         # try to keep track of the variable in the symbol table
         success = self.symtab.define(var_name, {'kind': 'var', 'type': var_type})
         if not success:
-            util.error("An identifier is redefined within the same scope.", node.lineno)
+            print(f"error: '{var_name}' redefined at or near line {node.lineno}", file=sys.stderr)
             sys.exit(1)
 
     def n_maindecl(self, node):
@@ -211,7 +211,7 @@ class Pass1(cpsc411.ASTTraversal):
         # define main in the global symbol table
         success = self.symtab.define("main", {'kind': 'func', 'params': [], 'return': 'void'})
         if not success:
-            util.error("Multiple main declarations found.", node.lineno)
+            util.error("multiple main declarations found", node.lineno)
             sys.exit(1)
 
     def n_funcDecl(self, node):
@@ -229,10 +229,10 @@ class Pass1(cpsc411.ASTTraversal):
             for formal in formals: # iterate directly over the node to get its children
                 param_types.append(formal[0].attr)
                 
-        # Define the function in the symbol table
+        # define the function in the symbol table
         success = self.symtab.define(func_name, {'kind': 'func', 'params': param_types, 'return': ret_type})
         if not success:
-            util.error("An identifier is redefined within the same scope.", node.lineno)
+            print(f"error: '{func_name}' redefined at or near line {node.lineno}", file=sys.stderr)
             sys.exit(1)
 
 class Pass2(cpsc411.ASTTraversal):
@@ -240,6 +240,16 @@ class Pass2(cpsc411.ASTTraversal):
         super().__init__(ast)
         self.symtab = symtab
 
+    def n_funcDecl(self, node):
+        # entering a function opens a new scope for its body, and parameters are defined in that scope 
+        self.symtab.open_scope()
+        
+        # define the parameters in the new scope
+        func_declarator = node[0][1]
+        if len(func_declarator) > 1:
+            for formal in func_declarator[1]:
+                self.symtab.define(formal[1].attr, {'kind': 'var', 'type': formal[0].attr})
+    
     def n_block(self, node):
         # entering a block { opens a new scope
         self.symtab.open_scope()

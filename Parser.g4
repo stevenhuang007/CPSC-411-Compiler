@@ -42,7 +42,7 @@ functionheader          : type functiondeclarator
                         | VOID functiondeclarator
                         ;
 
-functiondeclarator      : identifier '(' formalparameterlist ')'
+functiondeclarator      : identifier '(' formalparameterlist? ')'
                         | identifier '(' ')'
                         ;
 
@@ -56,7 +56,7 @@ formalparameter         : type identifier
 mainfunctiondeclaration : mainfunctiondeclarator block
                         ;
 
-mainfunctiondeclarator  : identifier '(' formalparameterlist ')'
+mainfunctiondeclarator  : identifier '(' formalparameterlist? ')'
                         ;
 
 block                   : '{' blockstatements '}'
