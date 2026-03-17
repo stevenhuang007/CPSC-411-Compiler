@@ -7,4 +7,5 @@
 !main.py
 !util.py
 !Parser.g4
+!semantic.py
 !.gitignore
