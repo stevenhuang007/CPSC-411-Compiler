@@ -191,6 +191,26 @@ class Pass3(cpsc411.ASTTraversal):
         super().__init__(ast)
         self.symtab = symtab
 
+        self.math_ops = ['ADD', 'SUB', 'MUL', 'DIV']
+        self.logic_ops = ['EQ', 'NEQ', 'LT', 'GT', 'LE', 'GE']
+    
+    def n_ID(self, node):
+        # look up the id in the symbol table to find out what type it is
+        sym = self.symtab.lookup(node.attr)
+        if not sym:
+            node.sig = 'unknown' 
+            return
+            
+        if sym['kind'] == 'var':
+            node.sig = sym['type'] # something like 'int' or 'boolean'
+        elif sym['kind'] == 'func':
+            # a function with no params becomes 'f()'
+            params = ','.join(sym['params'])
+            node.sig = f"f({params})"
+
+    def n_NUMBER(self, node):
+        node.sig = 'int'
+
     def n_funcCall(self, node):
         # checks function calls for correct number and types of arguments
         func_name = node[0].attr
@@ -211,6 +231,19 @@ class Pass3(cpsc411.ASTTraversal):
         # number of arguments doesn't match
         if len(expected_params) != len(actual_args):
             util.error("number/type of arguments doesn't match function declaration", node.lineno)
+    
+    def n_ADD(self, node):
+        # grab the types of the left and right children
+        left_type = getattr(node[0], 'sig', 'unknown')
+        right_type = getattr(node[1], 'sig', 'unknown')
+        
+        # add only works on ints
+        if left_type != 'int' or right_type != 'int':
+            print(f"error: operands to + must be ints at or near line {node.lineno}", file=sys.stderr)
+            sys.exit(1)
+            
+        # if it passes, the result of add is an int
+        node.sig = 'int'
 
 class Pass4(cpsc411.ASTTraversal):
     def __init__(self, ast, symtab):
@@ -275,3 +308,30 @@ class Pass4(cpsc411.ASTTraversal):
         if expected_type != 'void' and not has_return_value:
             print(f"error: this function must return a value at or near line {node.lineno}", file=sys.stderr)
             sys.exit(1)
+
+        # returned value must match the function's expected return type
+        if expected_type != 'void' and has_return_value:
+            # Grab the signature that Pass3 attached to the child node
+            actual_type = getattr(node[0], 'sig', 'unknown')
+            
+            if actual_type != expected_type:
+                print(f"error: returned value has the wrong type at or near line {node.lineno}", file=sys.stderr)
+                sys.exit(1)
+
+    def n_breakStmt(self, node):
+        # start looking up the tree 
+        current = getattr(node, 'parent', None)
+        
+        # keep climbing until we hit the top of the tree 
+        while current is not None:
+            if current.type == 'whileStmt':
+                return # while loop exists so break is fine here
+                
+            if current.type in ['funcDecl', 'maindecl']:
+                break # hit the end without seeing while loop
+                
+            current = getattr(current, 'parent', None)
+
+        # illegal break
+        print(f"error: break must be inside 'while' at or near line {node.lineno}", file=sys.stderr)
+        sys.exit(1)
