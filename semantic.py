@@ -1,5 +1,4 @@
 # symbol table and semantic logic file
-import sys
 import util
 import cpsc411
 
@@ -93,8 +92,7 @@ class Pass1(cpsc411.ASTTraversal):
             # try to keep track of the variable in the symbol table
             success = self.symtab.define(var_name, {'kind': 'var', 'type': var_type})
             if not success:
-                print(f"error: '{var_name}' redefined at or near line {node.lineno}", file=sys.stderr)
-                sys.exit(1)
+                util.error(f"'{var_name}' redefined", node.lineno)
 
     def n_maindecl(self, node):
         # catches the main function
@@ -128,8 +126,7 @@ class Pass1(cpsc411.ASTTraversal):
         # define the function in the symbol table
         success = self.symtab.define(func_name, {'kind': 'func', 'params': param_types, 'return': ret_type})
         if not success:
-            print(f"error: '{func_name}' redefined at or near line {node.lineno}", file=sys.stderr)
-            sys.exit(1)
+            util.error(f"'{func_name}' redefined", node.lineno)
 
 class Pass2(cpsc411.ASTTraversal):
     def __init__(self, ast, symtab):
@@ -164,16 +161,14 @@ class Pass2(cpsc411.ASTTraversal):
             p3 = p2.parent         # the structural node containing the block
 
             if p3.type not in ['funcDecl', 'maindecl']:
-                print(f"error: local declaration not in outermost block at or near line {node.lineno}", file=sys.stderr)
-                sys.exit(1)
+                util.error(f"local declaration not in outermost block", node.lineno)
 
             # if it passed the check, define it in the current scope
             var_type = node[0].attr
             var_name = node[1].attr
             success = self.symtab.define(var_name, {'kind': 'var', 'type': var_type})
             if not success:
-                print(f"error: '{var_name}' redefined at or near line {node.lineno}", file=sys.stderr)
-                sys.exit(1)
+                util.error(f"'{var_name}' redefined", node.lineno)
         except AttributeError:
             pass 
 
@@ -198,8 +193,8 @@ class Pass3(cpsc411.ASTTraversal):
         # look up the id in the symbol table to find out what type it is
         sym = self.symtab.lookup(node.attr)
         if not sym:
-            node.sig = 'unknown' 
-            return
+            # if the id is not in the table, its undeclared
+            util.error(f"unknown identifier '{node.attr}'", node.lineno)
             
         if sym['kind'] == 'var':
             node.sig = sym['type'] # something like 'int' or 'boolean'
@@ -211,26 +206,48 @@ class Pass3(cpsc411.ASTTraversal):
     def n_NUMBER(self, node):
         node.sig = 'int'
 
+    def n_true(self, node):
+        node.sig = 'boolean'
+
+    def n_false(self, node):
+        node.sig = 'boolean'
+
     def n_funcCall(self, node):
         # checks function calls for correct number and types of arguments
         func_name = node[0].attr
+
+        # cannot call main explicitly 
+        if func_name == 'main':
+            util.error(f"can't call the main function", node.lineno)
         
         # look up the function in the symbol table
         func_info = self.symtab.lookup(func_name)
         
         # if the function doesn't exist, that's a different error 
         if not func_info or func_info['kind'] != 'func':
+            node.sig = 'unknown'
             return
             
+        # set the return type of this function call for the tree
+        node.sig = func_info['return']
+        
         # get the expected parameter types from the symbol table
         expected_params = func_info['params']
         
-        # get the actual parameter types provided in the call
+        # get the actual parameter nodes provided in the call
         actual_args = node[1] if len(node) > 1 else []
         
         # number of arguments doesn't match
         if len(expected_params) != len(actual_args):
-            util.error("number/type of arguments doesn't match function declaration", node.lineno)
+            util.error(f"number/type of arguments doesn't match function declaration", node.lineno)
+
+        # check that each argument matches the expected type
+        for i in range(len(expected_params)):
+            expected_type = expected_params[i]
+            actual_type = getattr(actual_args[i], 'sig', 'unknown')
+            
+            if expected_type != actual_type:
+                util.error(f"number/type of arguments doesn't match function declaration", node.lineno)
     
     def n_ADD(self, node):
         # grab the types of the left and right children
@@ -239,10 +256,33 @@ class Pass3(cpsc411.ASTTraversal):
         
         # add only works on ints
         if left_type != 'int' or right_type != 'int':
-            print(f"error: operands to + must be ints at or near line {node.lineno}", file=sys.stderr)
-            sys.exit(1)
+            util.error(f"type mismatch for '+'", node.lineno)
             
         # if it passes, the result of add is an int
+        node.sig = 'int'
+
+    def n_SUB(self, node):
+        left_type = getattr(node[0], 'sig', 'unknown')
+        right_type = getattr(node[1], 'sig', 'unknown')
+        
+        if left_type != 'int' or right_type != 'int':
+            util.error(f"error: type mismatch for '-'", node.lineno)
+        node.sig = 'int'
+
+    def n_MUL(self, node):
+        left_type = getattr(node[0], 'sig', 'unknown')
+        right_type = getattr(node[1], 'sig', 'unknown')
+        
+        if left_type != 'int' or right_type != 'int':
+            util.error(f"error: type mismatch for '*'", node.lineno)
+        node.sig = 'int'
+
+    def n_DIV(self, node):
+        left_type = getattr(node[0], 'sig', 'unknown')
+        right_type = getattr(node[1], 'sig', 'unknown')
+        
+        if left_type != 'int' or right_type != 'int':
+            util.error(f"error: type mismatch for '/'", node.lineno)
         node.sig = 'int'
 
 class Pass4(cpsc411.ASTTraversal):
@@ -260,8 +300,7 @@ class Pass4(cpsc411.ASTTraversal):
         # must have a return statement if the function is non-void
         if ret_type != 'void':
             if not self._has_return(block_node):
-                print(f"error: no return statement in non-void function '{func_name}'", file=sys.stderr)
-                sys.exit(1)
+                util.error(f"no return statement in non-void function '{func_name}'", node.lineno)
 
     def _has_return(self, node):
         # helper function to check if a return statement exists anywhere inside a given node 
@@ -301,13 +340,11 @@ class Pass4(cpsc411.ASTTraversal):
 
         # void functions cannot return values
         if expected_type == 'void' and has_return_value:
-            print(f"error: this function can't return a value at or near line {node.lineno}", file=sys.stderr)
-            sys.exit(1)
+            util.error(f"this function can't return a value at or near line", node.lineno)
         
         # non-void functions must return values
         if expected_type != 'void' and not has_return_value:
-            print(f"error: this function must return a value at or near line {node.lineno}", file=sys.stderr)
-            sys.exit(1)
+            util.error(f"this function must return a value", node.lineno)
 
         # returned value must match the function's expected return type
         if expected_type != 'void' and has_return_value:
@@ -315,8 +352,7 @@ class Pass4(cpsc411.ASTTraversal):
             actual_type = getattr(node[0], 'sig', 'unknown')
             
             if actual_type != expected_type:
-                print(f"error: returned value has the wrong type at or near line {node.lineno}", file=sys.stderr)
-                sys.exit(1)
+                util.error(f"returned value has the wrong type", node.lineno)
 
     def n_breakStmt(self, node):
         # start looking up the tree 
@@ -333,5 +369,30 @@ class Pass4(cpsc411.ASTTraversal):
             current = getattr(current, 'parent', None)
 
         # illegal break
-        print(f"error: break must be inside 'while' at or near line {node.lineno}", file=sys.stderr)
-        sys.exit(1)
+        util.error(f"break must be inside 'while'", node.lineno)
+
+    def n_exprStmt(self, node):
+        # grab the expression inside the statement
+        child = node[0]
+        
+        # valid expression statements must be function calls or assignments
+        valid_types = ['funcCall', 'ASSIGN']
+        
+        if child.type not in valid_types:
+            util.error(f"must be assignment or function call", node.lineno)
+
+    def _check_boolean_condition(self, node):
+        # the condition expression is always the first child
+        cond_type = getattr(node[0], 'sig', 'unknown')
+        
+        if cond_type != 'boolean':
+            util.error(f"need a boolean expression", node.lineno)
+  
+    def n_whileStmt(self, node):
+        self._check_boolean_condition(node) # checks while
+
+    def n_ifStmt(self, node):
+        self._check_boolean_condition(node) # checks if
+
+    def n_ifElseStmt(self, node):
+        self._check_boolean_condition(node) # checks if/else
