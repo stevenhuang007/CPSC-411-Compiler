@@ -181,47 +181,58 @@ class Pass2(cpsc411.ASTTraversal):
         if getattr(node, 'parent', None) and node.parent.type not in ['funcDecl', 'maindecl']:
             self.symtab.close_scope()
 
+    def n_ID(self, node):
+        node.sym = self.symtab.lookup(node.attr)
+
 class Pass3(cpsc411.ASTTraversal):
     def __init__(self, ast, symtab):
         super().__init__(ast)
         self.symtab = symtab
 
-        self.math_ops = ['ADD', 'SUB', 'MUL', 'DIV']
-        self.logic_ops = ['EQ', 'NEQ', 'LT', 'GT', 'LE', 'GE']
-    
+        # setup the valid type combinations 
+        # (left_type, right_type): result_type 
+        self.type_table = {
+            'ADD': { ('int', 'int'): 'int' },
+            'SUB': { ('int', 'int'): 'int' },
+            'MUL': { ('int', 'int'): 'int' },
+            'DIV': { ('int', 'int'): 'int' }
+        }
+
     def n_ID(self, node):
-        # look up the id in the symbol table to find out what type it is
-        sym = self.symtab.lookup(node.attr)
+        # grab the symbol that pass 2 glued to this node
+        sym = getattr(node, 'sym', None)
+        
+        # if the id is not in the table, its undeclared
         if not sym:
-            # if the id is not in the table, its undeclared
             util.error(f"unknown identifier '{node.attr}'", node.lineno)
             
+        # variables just get their type
         if sym['kind'] == 'var':
-            node.sig = sym['type'] # something like 'int' or 'boolean'
+            node.sig = sym['type'] 
+        # a function with no params becomes 'f()'
         elif sym['kind'] == 'func':
-            # a function with no params becomes 'f()'
             params = ','.join(sym['params'])
             node.sig = f"f({params})"
 
-    def n_NUMBER(self, node):
+    def n_NUMBER(self, node): 
         node.sig = 'int'
-
-    def n_true(self, node):
+        
+    def n_true(self, node):   
         node.sig = 'boolean'
-
-    def n_false(self, node):
+        
+    def n_false(self, node):  
         node.sig = 'boolean'
 
     def n_funcCall(self, node):
         # checks function calls for correct number and types of arguments
         func_name = node[0].attr
-
+        
         # cannot call main explicitly 
         if func_name == 'main':
-            util.error(f"can't call the main function", node.lineno)
+            util.error("can't call the main function", node.lineno)
         
-        # look up the function in the symbol table
-        func_info = self.symtab.lookup(func_name)
+        # grab the symbol pass 2 glued to the id node
+        func_info = getattr(node[0], 'sym', None)
         
         # if the function doesn't exist, that's a different error 
         if not func_info or func_info['kind'] != 'func':
@@ -239,51 +250,49 @@ class Pass3(cpsc411.ASTTraversal):
         
         # number of arguments doesn't match
         if len(expected_params) != len(actual_args):
-            util.error(f"number/type of arguments doesn't match function declaration", node.lineno)
+            util.error("number/type of arguments doesn't match function declaration", node.lineno)
 
         # check that each argument matches the expected type
         for i in range(len(expected_params)):
             expected_type = expected_params[i]
             actual_type = getattr(actual_args[i], 'sig', 'unknown')
-            
             if expected_type != actual_type:
-                util.error(f"number/type of arguments doesn't match function declaration", node.lineno)
-    
-    def n_ADD(self, node):
-        # grab the types of the left and right children
+                util.error("number/type of arguments doesn't match function declaration", node.lineno)
+
+    def n_ASSIGN(self, node):
+        # child 0 is the variable, child 1 is the value
+        left_type = getattr(node[0], 'sig', 'unknown')
+        right_type = getattr(node[1], 'sig', 'unknown')
+
+        # types must match exactly for assignment
+        if left_type != right_type:
+            util.error("type mismatch in assignment", node.lineno)
+        
+        # the result of an assignment expression is the type of the value
+        node.sig = left_type
+
+    def _check_table_op(self, node, op_name, op_symbol):
+        # grab the types coming up from the bottom of the tree
         left_type = getattr(node[0], 'sig', 'unknown')
         right_type = getattr(node[1], 'sig', 'unknown')
         
-        # add only works on ints
-        if left_type != 'int' or right_type != 'int':
-            util.error(f"type mismatch for '+'", node.lineno)
+        # look up the valid combinations for this specific operator
+        valid_combos = self.type_table.get(op_name, {})
+        
+        # see if our left and right combination is valid
+        result_type = valid_combos.get((left_type, right_type))
+        
+        if not result_type:
+            util.error(f"type mismatch for '{op_symbol}'", node.lineno)
             
-        # if it passes, the result of add is an int
-        node.sig = 'int'
+        # pass the resultant type up the tree
+        node.sig = result_type
 
-    def n_SUB(self, node):
-        left_type = getattr(node[0], 'sig', 'unknown')
-        right_type = getattr(node[1], 'sig', 'unknown')
-        
-        if left_type != 'int' or right_type != 'int':
-            util.error(f"error: type mismatch for '-'", node.lineno)
-        node.sig = 'int'
-
-    def n_MUL(self, node):
-        left_type = getattr(node[0], 'sig', 'unknown')
-        right_type = getattr(node[1], 'sig', 'unknown')
-        
-        if left_type != 'int' or right_type != 'int':
-            util.error(f"error: type mismatch for '*'", node.lineno)
-        node.sig = 'int'
-
-    def n_DIV(self, node):
-        left_type = getattr(node[0], 'sig', 'unknown')
-        right_type = getattr(node[1], 'sig', 'unknown')
-        
-        if left_type != 'int' or right_type != 'int':
-            util.error(f"error: type mismatch for '/'", node.lineno)
-        node.sig = 'int'
+    # operations using the type table
+    def n_ADD(self, node): self._check_table_op(node, 'ADD', '+')
+    def n_SUB(self, node): self._check_table_op(node, 'SUB', '-')
+    def n_MUL(self, node): self._check_table_op(node, 'MUL', '*')
+    def n_DIV(self, node): self._check_table_op(node, 'DIV', '/')
 
 class Pass4(cpsc411.ASTTraversal):
     def __init__(self, ast, symtab):
