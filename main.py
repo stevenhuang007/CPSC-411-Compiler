@@ -11,7 +11,7 @@ from Lexer import Lexer
 from antlr4.error.ErrorListener import ErrorListener
 from Parser import Parser
 import cpsc411
-from semantic import SymbolTable, ParentTraversal, Pass1, Pass2, Pass3, Pass4, LabelTraversal, LabelView, MyASTView
+from semantic import SymbolTable, ParentTraversal, Pass1, Pass2, Pass3, Pass4, LabelTraversal, LabelView
 
 SHAPESPEC = '''
 // Passthroughs
@@ -73,34 +73,41 @@ statement / 5 with 'while' : whileStmt($3, $5)
 statementexpression / 1 : $1
 
 literal / 1 : $1
-
 primary / 1 : $1
 primary / 3 : $2
 
 postfixexpression / 1 : $1
-unaryexpression / 1 : $1
-
-multiplicativeexpression / 1 : $1
-multiplicativeexpression / 3 with '*' : MUL($1, $3)
-multiplicativeexpression / 3 with '/' : DIV($1, $3)
-
-additiveexpression / 1 : $1
-additiveexpression / 3 with '+' : ADD($1, $3)
-additiveexpression / 3 with '-' : SUB($1, $3)
 
 unaryexpression / 2 with '-' : UMINUS($2)
+unaryexpression / 2 with '!' : NOT($2)
+unaryexpression / 1 : $1
+
+multiplicativeexpression / 3 with '*' : MUL($1, $3)
+multiplicativeexpression / 3 with '/' : DIV($1, $3)
+multiplicativeexpression / 1 : $1
+
+additiveexpression / 3 with '+' : ADD($1, $3)
+additiveexpression / 3 with '-' : SUB($1, $3)
+additiveexpression / 1 : $1
 
 equalityexpression / 3 with '==' : EQ($1, $3)
 equalityexpression / 3 with '!=' : NEQ($1, $3)
-
-relationalexpression / 1 : $1
 equalityexpression / 1 : $1
+
+relationalexpression / 3 with '<' : LT($1, $3)
+relationalexpression / 3 with '>' : GT($1, $3)
+relationalexpression / 3 with '<=' : LE($1, $3)
+relationalexpression / 3 with '>=' : GE($1, $3)
+relationalexpression / 1 : $1
+
+conditionalandexpression / 3 with '&&' : AND($1, $3)
 conditionalandexpression / 1 : $1
+
+conditionalorexpression / 3 with '||' : OR($1, $3)
 conditionalorexpression / 1 : $1
 
 assignmentexpression / 1 : $1
 assignment / 3 with '=' : ASSIGN($1, $3)
-
 expression / 1 : $1
 
 // Start

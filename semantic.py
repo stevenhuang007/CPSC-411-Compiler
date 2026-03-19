@@ -1,12 +1,9 @@
 # symbol table and semantic logic file
+import sys
 import util
 import cpsc411
 
-class MyASTView(cpsc411.ASTView):
-    def v_lineno(self, lineno):
-        return f'line {lineno}'
-
-class LabelTraversal(cpsc411.ASTTraversal):
+class LabelTraversal(cpsc411.ASTTraversal): # assigns a unique number to every AST node for display
     def __init__(self, ast):
         self.n = 1
         super().__init__(ast)
@@ -15,19 +12,38 @@ class LabelTraversal(cpsc411.ASTTraversal):
         node.num = self.n
         self.n += 1
 
+class Symbol: # wraps a symbol table entry dict, giving each symbol a name like sym1, sym2, etc
+    _counter = 0
+    
+    def __init__(self, attributes):
+        Symbol._counter += 1
+        self.num = Symbol._counter
+        self._attrs = attributes  
+    
+    def __getitem__(self, key):
+        return self._attrs[key]  
+    
+    def __contains__(self, key):
+        return key in self._attrs
+    
+    def get(self, key, default=None):
+        return self._attrs.get(key, default)
+    
 class LabelView(cpsc411.ASTView):
     def v_num(self, attr):
-        return f'num={attr}'
-    
+        return None
+
     def v_parent(self, attr):
         return None
 
-class NumTraversal(cpsc411.ASTTraversal):
-    def n_NUMBER(self, node):
-        print(f'seen number node with attr {node.attr}')
-    
-    def n_NUMBER_exit(self, node):
-        print(f'exiting number node with attr {node.attr}')
+    def v_sym(self, attr): # display symbol as something like sym=sym1
+        return f'sym=sym{attr.num}'
+
+    def v_sig(self, attr): # type signature
+        return f"sig='{attr}'"
+
+    def v_lineno(self, attr): 
+        return f'lineno={attr}'
 
 class SymbolTable:
     def __init__(self):
@@ -46,13 +62,13 @@ class SymbolTable:
             raise Exception('cannot close global scope')
         
     def define(self, name, attributes):
-        # defines a new symbol in the current scope
+        # defines a new symbol in the current scope, false if its already defined
         top_scope = self.scopes[-1]
         if name in top_scope:
-            return False # symbol already defined in current scope
-        top_scope[name] = attributes
+            return False
+        top_scope[name] = Symbol(attributes)
         return True
-    
+
     def lookup(self, name):
         # looks up a symbol by name, starting from the current scope and moving outward
         for scope in reversed(self.scopes):
@@ -64,12 +80,13 @@ class SymbolTable:
         # loads the J-- built-in functions into the bottom of the scope
         self.define("getchar", {'kind': 'func', 'params': [],          'return': 'int'})
         self.define("halt",    {'kind': 'func', 'params': [],          'return': 'void'})
-        self.define("printb",  {'kind': 'func', 'params': ['boolean'], 'return': 'void'})
+        self.define("printb",  {'kind': 'func', 'params': ['bool'], 'return': 'void'})
         self.define("printc",  {'kind': 'func', 'params': ['int'],     'return': 'void'})
         self.define("printi",  {'kind': 'func', 'params': ['int'],     'return': 'void'})
         self.define("prints",  {'kind': 'func', 'params': ['string'],  'return': 'void'})
 
 class ParentTraversal(cpsc411.ASTTraversal):
+    # stitches parent pointers into every AST node for upward tree traversal
     def default(self, node):
         for child in node:
             if hasattr(child, 'type'): # link actual AST nodes
@@ -87,6 +104,7 @@ class Pass1(cpsc411.ASTTraversal):
         
         if parent_type == 'program':
             var_type = node[0].attr
+            if var_type == 'boolean': var_type = 'bool'
             var_name = node[1].attr
             
             # try to keep track of the variable in the symbol table
@@ -95,18 +113,26 @@ class Pass1(cpsc411.ASTTraversal):
                 util.error(f"'{var_name}' redefined", node.lineno)
 
     def n_maindecl(self, node):
-        # catches the main function
+        # catches the main function and checks for duplicates
         self.main_count += 1
+        if self.main_count > 1:
+            util.error("multiple main declarations found", node.lineno)
+
+        # get the actual name of the main function 
+        main_declarator = node[0]
+        func_name = main_declarator[0].attr
+        
+        # save the name 
+        self.symtab.main_func_name = func_name
 
         # check if main has parameters
-        main_declarator = node[0]
         if len(main_declarator) > 1:
             util.error("main declaration can't have parameters", node.lineno)
         
-        # define main in the global symbol table
-        success = self.symtab.define("main", {'kind': 'func', 'params': [], 'return': 'void'})
+        # define main in the global symbol table 
+        success = self.symtab.define(func_name, {'kind': 'func', 'params': [], 'return': 'void'})
         if not success:
-            util.error("multiple main declarations found", node.lineno)   
+            util.error(f"'{func_name}' redefined", node.lineno) 
 
     def n_funcDecl(self, node):
         # catches regular function declarations
@@ -138,6 +164,8 @@ class Pass2(cpsc411.ASTTraversal):
         func_declarator = node[0][1]
         if len(func_declarator) > 1:
             for formal in func_declarator[1]:
+                param_type = formal[0].attr
+                if param_type == 'boolean': param_type = 'bool'
                 self.symtab.define(formal[1].attr, {'kind': 'var', 'type': formal[0].attr})
 
     def n_funcDecl_exit(self, node):
@@ -164,7 +192,11 @@ class Pass2(cpsc411.ASTTraversal):
                 util.error(f"local declaration not in outermost block", node.lineno)
 
             # if it passed the check, define it in the current scope
+            node.type = 'varDecl'
             var_type = node[0].attr
+            var_type = node[0].attr
+            if var_type == 'boolean': var_type = 'bool'
+            node.sig = var_type
             var_name = node[1].attr
             success = self.symtab.define(var_name, {'kind': 'var', 'type': var_type})
             if not success:
@@ -190,12 +222,28 @@ class Pass3(cpsc411.ASTTraversal):
         self.symtab = symtab
 
         # setup the valid type combinations 
-        # (left_type, right_type): result_type 
         self.type_table = {
+            # binary operators
             'ADD': { ('int', 'int'): 'int' },
             'SUB': { ('int', 'int'): 'int' },
             'MUL': { ('int', 'int'): 'int' },
-            'DIV': { ('int', 'int'): 'int' }
+            'DIV': { ('int', 'int'): 'int' },
+
+            # relations
+            'EQ':  { ('int', 'int'): 'bool', ('bool', 'bool'): 'bool' },
+            'NEQ':  { ('int', 'int'): 'bool', ('bool', 'bool'): 'bool' },
+            'LT':  { ('int', 'int'): 'bool' },
+            'GT':  { ('int', 'int'): 'bool' },
+            'LE':  { ('int', 'int'): 'bool' },
+            'GE':  { ('int', 'int'): 'bool' },
+
+            # logical
+            'AND': { ('bool', 'bool'): 'bool' },
+            'OR':  { ('bool', 'bool'): 'bool' },
+
+            # unary operators
+            'UMINUS': { ('int',): 'int' },
+            'NOT':    { ('bool',): 'bool' }
         }
 
     def n_ID(self, node):
@@ -215,17 +263,44 @@ class Pass3(cpsc411.ASTTraversal):
             node.sig = f"f({params})"
 
     def n_NUMBER(self, node): 
+        # test 26: out of range -> 2^31 - 1 (2147483647)
+        val = int(node.attr)
+        # absolute maximum limit
+        if val > 2147483648:
+            util.error("number out of range", node.lineno)
+            
+        # test 27: 2147483648 is a special edge case -> valid if it is negative
+        if val == 2147483648:
+            # climb up the tree to see if it's attached to a unary minus
+            curr = getattr(node, 'parent', None)
+            is_valid = False
+            
+            while curr:
+                if curr.type == 'UMINUS':
+                    is_valid = True
+                    break
+                # stop looking if we hit a major boundary
+                if curr.type in ['ASSIGN', 'exprStmt', 'funcCall', 'ADD', 'SUB', 'MUL', 'DIV']: 
+                    break 
+                curr = getattr(curr, 'parent', None)
+                
+            if not is_valid:
+                util.error("number out of range", node.lineno)
+                
         node.sig = 'int'
         
-    def n_true(self, node):   
-        node.sig = 'boolean'
+    def n_TRUE(self, node):   
+        node.sig = 'bool'
         
-    def n_false(self, node):  
-        node.sig = 'boolean'
+    def n_FALSE(self, node):  
+        node.sig = 'bool'
 
     def n_funcCall(self, node):
         # checks function calls for correct number and types of arguments
         func_name = node[0].attr
+
+        # get the actual name of the main function from the symbol table
+        main_name = getattr(self.symtab, 'main_func_name', 'main')
         
         # cannot call main explicitly 
         if func_name == 'main':
@@ -270,17 +345,22 @@ class Pass3(cpsc411.ASTTraversal):
         
         # the result of an assignment expression is the type of the value
         node.sig = left_type
+    
+    def default(self, node):
+        # catches weirdly parsed boolean literal types
+        node_type = getattr(node, 'type', '')
+        
+        if node_type in ["'true'"]:
+            node.sig = 'bool'
+        elif node_type in ["'false'"]:
+            node.sig = 'bool'
 
     def _check_table_op(self, node, op_name, op_symbol):
         # grab the types coming up from the bottom of the tree
-        left_type = getattr(node[0], 'sig', 'unknown')
-        right_type = getattr(node[1], 'sig', 'unknown')
+        child_types = tuple(getattr(child, 'sig', 'unknown') for child in node)
         
-        # look up the valid combinations for this specific operator
-        valid_combos = self.type_table.get(op_name, {})
-        
-        # see if our left and right combination is valid
-        result_type = valid_combos.get((left_type, right_type))
+        # look up that specific tuple in the table
+        result_type = self.type_table.get(op_name, {}).get(child_types)
         
         if not result_type:
             util.error(f"type mismatch for '{op_symbol}'", node.lineno)
@@ -293,6 +373,16 @@ class Pass3(cpsc411.ASTTraversal):
     def n_SUB(self, node): self._check_table_op(node, 'SUB', '-')
     def n_MUL(self, node): self._check_table_op(node, 'MUL', '*')
     def n_DIV(self, node): self._check_table_op(node, 'DIV', '/')
+    def n_UMINUS(self, node): self._check_table_op(node, 'UMINUS', '-')
+    def n_EQ(self, node):  self._check_table_op(node, 'EQ', '==')
+    def n_NEQ(self, node):  self._check_table_op(node, 'NEQ', '!=')
+    def n_LT(self, node):  self._check_table_op(node, 'LT', '<')
+    def n_GT(self, node):  self._check_table_op(node, 'GT', '>')
+    def n_LE(self, node):  self._check_table_op(node, 'LE', '<=')
+    def n_GE(self, node):  self._check_table_op(node, 'GE', '>=')
+    def n_AND(self, node): self._check_table_op(node, 'AND', '&&')
+    def n_OR(self, node):  self._check_table_op(node, 'OR', '||')
+    def n_NOT(self, node): self._check_table_op(node, 'NOT', '!')
 
 class Pass4(cpsc411.ASTTraversal):
     def __init__(self, ast, symtab):
@@ -394,7 +484,7 @@ class Pass4(cpsc411.ASTTraversal):
         # the condition expression is always the first child
         cond_type = getattr(node[0], 'sig', 'unknown')
         
-        if cond_type != 'boolean':
+        if cond_type != 'bool':
             util.error(f"need a boolean expression", node.lineno)
   
     def n_whileStmt(self, node):
