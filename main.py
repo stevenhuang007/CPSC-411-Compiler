@@ -72,7 +72,10 @@ statement / 5 with 'while' : whileStmt($3, $5)
 // Expressions
 statementexpression / 1 : $1
 
+literal / 1 with 'true' : TRUE
+literal / 1 with 'false' : FALSE
 literal / 1 : $1
+
 primary / 1 : $1
 primary / 3 : $2
 

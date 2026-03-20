@@ -121,9 +121,6 @@ class Pass1(cpsc411.ASTTraversal):
         # get the actual name of the main function 
         main_declarator = node[0]
         func_name = main_declarator[0].attr
-        
-        # save the name 
-        self.symtab.main_func_name = func_name
 
         # check if main has parameters
         if len(main_declarator) > 1:
@@ -138,6 +135,7 @@ class Pass1(cpsc411.ASTTraversal):
         # catches regular function declarations
         func_header = node[0]
         ret_type = func_header[0].attr
+        if ret_type == 'boolean': ret_type = 'bool'
         
         func_declarator = func_header[1]
         func_name = func_declarator[0].attr
@@ -147,7 +145,9 @@ class Pass1(cpsc411.ASTTraversal):
         if len(func_declarator) > 1:
             formals = func_declarator[1]
             for formal in formals: # iterate directly over the node to get its children
-                param_types.append(formal[0].attr)
+                param_type = formal[0].attr
+                if param_type == 'boolean': param_type = 'bool' 
+                param_types.append(param_type)
                 
         # define the function in the symbol table
         success = self.symtab.define(func_name, {'kind': 'func', 'params': param_types, 'return': ret_type})
@@ -166,7 +166,7 @@ class Pass2(cpsc411.ASTTraversal):
             for formal in func_declarator[1]:
                 param_type = formal[0].attr
                 if param_type == 'boolean': param_type = 'bool'
-                self.symtab.define(formal[1].attr, {'kind': 'var', 'type': formal[0].attr})
+                self.symtab.define(formal[1].attr, {'kind': 'var', 'type':param_type})
 
     def n_funcDecl_exit(self, node):
         self.symtab.close_scope()
@@ -193,7 +193,6 @@ class Pass2(cpsc411.ASTTraversal):
 
             # if it passed the check, define it in the current scope
             node.type = 'varDecl'
-            var_type = node[0].attr
             var_type = node[0].attr
             if var_type == 'boolean': var_type = 'bool'
             node.sig = var_type
@@ -298,9 +297,6 @@ class Pass3(cpsc411.ASTTraversal):
     def n_funcCall(self, node):
         # checks function calls for correct number and types of arguments
         func_name = node[0].attr
-
-        # get the actual name of the main function from the symbol table
-        main_name = getattr(self.symtab, 'main_func_name', 'main')
         
         # cannot call main explicitly 
         if func_name == 'main':
@@ -345,15 +341,6 @@ class Pass3(cpsc411.ASTTraversal):
         
         # the result of an assignment expression is the type of the value
         node.sig = left_type
-    
-    def default(self, node):
-        # catches weirdly parsed boolean literal types
-        node_type = getattr(node, 'type', '')
-        
-        if node_type in ["'true'"]:
-            node.sig = 'bool'
-        elif node_type in ["'false'"]:
-            node.sig = 'bool'
 
     def _check_table_op(self, node, op_name, op_symbol):
         # grab the types coming up from the bottom of the tree
@@ -393,6 +380,7 @@ class Pass4(cpsc411.ASTTraversal):
         # checks if the function has a return statement if it's non-void
         func_header = node[0]
         ret_type = func_header[0].attr
+        if ret_type == 'boolean': ret_type = 'bool'
         func_name = func_header[1][0].attr
         block_node = node[1]
         
@@ -433,6 +421,7 @@ class Pass4(cpsc411.ASTTraversal):
         else:
             func_header = current[0]
             expected_type = func_header[0].attr 
+            if expected_type == 'boolean': expected_type = 'bool'
 
         # check if it's trying to return a value
         has_return_value = len(node) > 0
