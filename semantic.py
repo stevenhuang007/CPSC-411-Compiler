@@ -287,6 +287,9 @@ class Pass3(cpsc411.ASTTraversal):
                 util.error("number out of range", node.lineno)
                 
         node.sig = 'int'
+    
+    def n_STRING(self, node):
+        node.sig = 'string'
         
     def n_TRUE(self, node):   
         node.sig = 'bool'
