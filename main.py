@@ -12,6 +12,7 @@ from antlr4.error.ErrorListener import ErrorListener
 from Parser import Parser
 import cpsc411
 from semantic import SymbolTable, ParentTraversal, Pass1, Pass2, Pass3, Pass4, LabelTraversal, LabelView
+from codegen import CodeGen
 
 SHAPESPEC = '''
 // Passthroughs
@@ -185,8 +186,11 @@ if __name__ == '__main__':
     trav = LabelTraversal(ast) 
     trav.preorder()
 
-    view = LabelView(ast)
-    view.txt()
-    view.png('ast.png')
+    # view = LabelView(ast)
+    # view.txt()
+    # view.png('ast.png')
     # view.x11()
+
+    codegen = CodeGen(ast, symtab)
+    codegen.generate()
 

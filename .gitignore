@@ -8,4 +8,5 @@
 !util.py
 !Parser.g4
 !semantic.py
+!codegen.py
 !.gitignore
