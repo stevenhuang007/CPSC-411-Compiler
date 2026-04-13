@@ -21,8 +21,7 @@ class CodeGen(cpsc411.ASTTraversal):
         self.string_counter = 0
         self.loop_end_labels = [] # stack to track where 'break' should jump to
         
-        # pool of temp registers we can use for math and logic
-        self.free_regs = ['$t0', '$t1', '$t2', '$t3','$t4', '$t5', '$t6', '$t7', '$t8', '$t9'] 
+        self.free_regs = ['$s0', '$s1', '$s2', '$s3', '$s4', '$s5', '$s6', '$s7']
 
     # utility & helper methods
     def generate(self):
@@ -99,14 +98,7 @@ class CodeGen(cpsc411.ASTTraversal):
         val_reg = node[1].reg
         var_name = node[0].attr
 
-        # grab a temp register for the memory address
-        addr_reg = self.allocate_reg()
-        
-        # load address then store word to save it
-        self.emit(f"la {addr_reg}, V_{var_name}")
-        self.emit(f"sw {val_reg}, 0({addr_reg})")
-        
-        self.free_reg(addr_reg)
+        self.emit(f"sw {val_reg}, V_{var_name}")
         
         # pass the value up for chained assignments 
         node.reg = val_reg
@@ -120,13 +112,10 @@ class CodeGen(cpsc411.ASTTraversal):
         # otherwise, this is a variable being read
         var_name = node.attr
         reg = self.allocate_reg()
-        addr_reg = self.allocate_reg()
         
-        # find its memory address and load word into a register
-        self.emit(f"la {addr_reg}, V_{var_name}")
-        self.emit(f"lw {reg}, 0({addr_reg})")
-        
-        self.free_reg(addr_reg)
+        # use spim pseudo-instruction to load directly from the label
+        self.emit(f"lw {reg}, V_{var_name}")
+
         node.reg = reg
 
     # functions & program structure
@@ -145,22 +134,25 @@ class CodeGen(cpsc411.ASTTraversal):
         locals_list = self._get_locals(node)
         node.locals_list = locals_list # save this for the exit hook
         
-        # figure out stack space we need for the return address and backing up globals
-        stack_size = 4 + (4 * len(locals_list))
-        
+        s_regs = ['$s0', '$s1', '$s2', '$s3', '$s4', '$s5', '$s6', '$s7']
+        stack_size = 4 + (4 * len(locals_list)) + (4 * len(s_regs))
+        node.stack_size = stack_size  # save for exit hook
+            
         # move stack pointer down to carve out memory
         self.emit(f"subu $sp, $sp, {stack_size}")
         self.emit(f"sw $ra, {stack_size - 4}($sp)") # save return address
+
+        # save $s registers at the top of the frame
+        s_base = stack_size - 4 - (4 * len(s_regs))
+        for i, reg in enumerate(s_regs):
+            self.emit(f"sw {reg}, {s_base + i * 4}($sp)")
         
         # save old global values to the stack so recursion doesn't nuke them
         for i, var_name in enumerate(locals_list):
-            addr_reg = self.allocate_reg()
             val_reg = self.allocate_reg()
-            self.emit(f"la {addr_reg}, V_{var_name}")
-            self.emit(f"lw {val_reg}, 0({addr_reg})")
+            self.emit(f"lw {val_reg}, V_{var_name}")
             self.emit(f"sw {val_reg}, {i * 4}($sp)")
             self.free_reg(val_reg)
-            self.free_reg(addr_reg)
 
         # move the incoming arguments from $a0-$a3 into memory
         func_declarator = node[0][1]
@@ -175,11 +167,8 @@ class CodeGen(cpsc411.ASTTraversal):
             arg_regs = ['$a0', '$a1', '$a2', '$a3']
             for i, formal_node in enumerate(formals):
                 param_name = formal_node[1].attr
-                addr_reg = self.allocate_reg()
-                self.emit(f"la {addr_reg}, V_{param_name}")
-                self.emit(f"sw {arg_regs[i]}, 0({addr_reg})")
-                self.free_reg(addr_reg)
-
+                self.emit(f"sw {arg_regs[i]}, V_{param_name}")
+                
     def n_funcDecl_exit(self, node):
         func_name = node[0][1][0].attr
         ret_type = node[0][0].attr
@@ -187,24 +176,26 @@ class CodeGen(cpsc411.ASTTraversal):
         if ret_type != 'void':
             self.emit("j L_error_noret")
         
-        # emit an end label so early returns can jump here
         self.emit_label(f"L_{func_name}_end")
         
-        # recursion protection epilogue
         locals_list = node.locals_list
-        stack_size = 4 + (4 * len(locals_list))
-        
-        # restore the old global variables from the stack
+        stack_size = node.stack_size
+        s_regs = ['$s0', '$s1', '$s2', '$s3', '$s4', '$s5', '$s6', '$s7']
+        s_base = stack_size - 4 - (4 * len(s_regs))
+
+        # restore global variables
         for i, var_name in enumerate(locals_list):
-            addr_reg = self.allocate_reg()
             val_reg = self.allocate_reg()
             self.emit(f"lw {val_reg}, {i * 4}($sp)")
-            self.emit(f"la {addr_reg}, V_{var_name}")
-            self.emit(f"sw {val_reg}, 0({addr_reg})")
+            self.emit(f"sw {val_reg}, V_{var_name}")
             self.free_reg(val_reg)
-            self.free_reg(addr_reg)
-            
-        # restore $ra, move the stack pointer back up, and jump back
+
+        # restore $s registers
+        s_regs = ['$s0', '$s1', '$s2', '$s3', '$s4', '$s5', '$s6', '$s7']
+        s_base = stack_size - 4 - (4 * len(s_regs))
+        for i, reg in enumerate(s_regs):
+            self.emit(f"lw {reg}, {s_base + i * 4}($sp)")
+
         self.emit(f"lw $ra, {stack_size - 4}($sp)")
         self.emit(f"addu $sp, $sp, {stack_size}")
         self.emit("jr $ra")
@@ -231,46 +222,26 @@ class CodeGen(cpsc411.ASTTraversal):
     def n_funcCall_exit(self, node):
         func_name = node[0].attr
         
-        # load up to 4 arguments into mips arg registers ($a0-$a3)
         if len(node) > 1:
             actuals = node[1]
-
             if len(actuals) > 4:
                 print("error: out of call registers (MIPS limited to 4 args)", file=sys.stderr)
                 sys.exit(1)
-                
             arg_regs = ['$a0', '$a1', '$a2', '$a3']
             for i, arg_node in enumerate(actuals):
                 self.emit(f"move {arg_regs[i]}, {arg_node.reg}")
                 self.free_reg(arg_node.reg)
-                
-        # caller-saved registers
-        # back up our active $t registers to the stack so the inner func doesn't overwrite our math
-        all_regs = ['$t0', '$t1', '$t2', '$t3', '$t4', '$t5', '$t6', '$t7', '$t8', '$t9']
-        in_use_regs = [r for r in all_regs if r not in self.free_regs]
-        
-        if len(in_use_regs) > 0:
-            self.emit(f"subu $sp, $sp, {4 * len(in_use_regs)}")
-            for i, reg in enumerate(in_use_regs):
-                self.emit(f"sw {reg}, {i * 4}($sp)")
-                
-        # jal saves our spot in $ra and jumps
+
         builtins = ['printb', 'printc', 'printi', 'prints', 'getchar', 'halt']
         if func_name in builtins:
             self.emit(f"jal L{func_name}")
         else:
             self.emit(f"jal F_{func_name}")
-            
-        # function is done, restore our backed-up registers from the stack
-        if len(in_use_regs) > 0:
-            for i, reg in enumerate(in_use_regs):
-                self.emit(f"lw {reg}, {i * 4}($sp)")
-            self.emit(f"addu $sp, $sp, {4 * len(in_use_regs)}")
-            
-        # grab the answer out of $v0 and pass it up the ast tree
-        res_reg = self.allocate_reg()
-        self.emit(f"move {res_reg}, $v0")
-        node.reg = res_reg
+
+        if getattr(node, 'sig', 'void') != 'void':
+            res_reg = self.allocate_reg()
+            self.emit(f"move {res_reg}, $v0")
+            node.reg = res_reg
 
     def emit_builtins(self):
         self.emit_label("Lprints")
@@ -305,8 +276,55 @@ class CodeGen(cpsc411.ASTTraversal):
         self.emit("jr $ra")
 
         self.emit_label("Lgetchar")
-        self.emit("li $v0, 12")  
+        
+        # add the buffer variables to the top of the .data segment
+        if 'Lgetchar_buf: .space 256' not in self.data_asm:
+            self.data_asm.append('Lgetchar_buf: .space 256')
+            self.data_asm.append('Lgetchar_pos: .word 0')
+            self.data_asm.append('Lgetchar_len: .word 0')
+
+        self.emit("lw $t0, Lgetchar_pos")
+        self.emit("lw $t1, Lgetchar_len")
+        self.emit("blt $t0, $t1, Lgetchar_read") # if pos < len, we still have chars in the buffer
+
+        # buffer is empty, so read a new line from the user/file
+        self.emit("la $a0, Lgetchar_buf")
+        self.emit("sb $zero, 0($a0)") # clear first byte to detect eof
+        self.emit("li $v0, 8")        # syscall 8: read string
+        self.emit("li $a1, 256")      # max length
         self.emit("syscall")
+
+        # check if we hit eof 
+        self.emit("lb $t2, 0($a0)")
+        self.emit("beqz $t2, Lgetchar_eof")
+
+        # manually calculate the length of the string spim just read
+        self.emit("li $t1, 0")
+        self.emit_label("Lgetchar_len_loop")
+        self.emit("add $t3, $a0, $t1")
+        self.emit("lb $t2, 0($t3)")
+        self.emit("beqz $t2, Lgetchar_len_found")
+        self.emit("addiu $t1, $t1, 1")
+        self.emit("j Lgetchar_len_loop")
+
+        # save the new length and reset position to 0
+        self.emit_label("Lgetchar_len_found")
+        self.emit("sw $t1, Lgetchar_len")
+        self.emit("li $t0, 0")
+        self.emit("sw $t0, Lgetchar_pos")
+
+        # read the single character from the buffer and increment position
+        self.emit_label("Lgetchar_read")
+        self.emit("la $a0, Lgetchar_buf")
+        self.emit("add $a0, $a0, $t0")
+        self.emit("lb $v0, 0($a0)")
+        self.emit("addiu $t0, $t0, 1")
+        self.emit("sw $t0, Lgetchar_pos")
+        self.emit("jr $ra")
+
+        # if eof, return -1 
+        self.emit_label("Lgetchar_eof")
+        self.emit("li $v0, -1")
         self.emit("jr $ra")
 
         self.emit_label("L_error_div0")
@@ -325,6 +343,7 @@ class CodeGen(cpsc411.ASTTraversal):
     def n_whileStmt(self, node):
         start_label = f"L_while_start_{self.label_counter}"
         end_label = f"L_while_end_{self.label_counter}"
+        skip_label = f"L_skip_{self.label_counter}"
         self.label_counter += 1
 
         # track the end label so inner break statements know where to jump
@@ -335,7 +354,12 @@ class CodeGen(cpsc411.ASTTraversal):
         # evaluate condition. branch if equal to zero jumps to the end
         self.preorder(node[0])
         cond_reg = node[0].reg
-        self.emit(f"beqz {cond_reg}, {end_label}")
+        
+        # mips 16-bit branch overflow fix
+        self.emit(f"bnez {cond_reg}, {skip_label}") # if true, skip the jump
+        self.emit(f"j {end_label}")                 # if false
+        self.emit_label(skip_label)
+        
         self.free_reg(cond_reg)
 
         # evaluate body, then jump back up to the start
@@ -350,12 +374,17 @@ class CodeGen(cpsc411.ASTTraversal):
 
     def n_ifStmt(self, node):
         end_label = f"L_if_end_{self.label_counter}"
+        skip_label = f"L_skip_{self.label_counter}"
         self.label_counter += 1
 
-        # jump completely over the body if false
         self.preorder(node[0])
         cond_reg = node[0].reg
-        self.emit(f"beqz {cond_reg}, {end_label}")
+        
+        # mips 16-bit branch overflow fix
+        self.emit(f"bnez {cond_reg}, {skip_label}")
+        self.emit(f"j {end_label}")
+        self.emit_label(skip_label)
+        
         self.free_reg(cond_reg)
 
         # evaluate body
@@ -367,12 +396,17 @@ class CodeGen(cpsc411.ASTTraversal):
     def n_ifElseStmt(self, node):
         else_label = f"L_else_{self.label_counter}"
         end_label = f"L_if_end_{self.label_counter}"
+        skip_label = f"L_skip_{self.label_counter}"
         self.label_counter += 1
 
-        # jump to the else block if false
         self.preorder(node[0])
         cond_reg = node[0].reg
-        self.emit(f"beqz {cond_reg}, {else_label}")
+        
+        # mips 16-bit branch overflow fix
+        self.emit(f"bnez {cond_reg}, {skip_label}")
+        self.emit(f"j {else_label}")
+        self.emit_label(skip_label)
+        
         self.free_reg(cond_reg)
 
         # evaluate if body
@@ -394,20 +428,23 @@ class CodeGen(cpsc411.ASTTraversal):
 
     def n_AND(self, node):
         end_label = f"L_and_end_{self.label_counter}"
+        skip_label = f"L_skip_{self.label_counter}"
         self.label_counter += 1
 
         # evaluate the left side first
         self.preorder(node[0])
         left_reg = node[0].reg
 
-        # jump straight to the end and skip the right side entirely
-        self.emit(f"beqz {left_reg}, {end_label}")
+        # mips 16-bit branch overflow fix
+        self.emit(f"bnez {left_reg}, {skip_label}")
+        self.emit(f"j {end_label}")
+        self.emit_label(skip_label)
 
         # if we didn't jump, left is true so evaluate the right side
         self.preorder(node[1])
         right_reg = node[1].reg
 
-        # the final answer is on the right side is
+        # the final answer is whatever the right side is
         self.emit(f"move {left_reg}, {right_reg}")
         self.free_reg(right_reg)
 
@@ -417,20 +454,22 @@ class CodeGen(cpsc411.ASTTraversal):
 
     def n_OR(self, node):
         end_label = f"L_or_end_{self.label_counter}"
+        skip_label = f"L_skip_{self.label_counter}"
         self.label_counter += 1
 
         # evaluate the left side first
         self.preorder(node[0])
         left_reg = node[0].reg
 
-        # jump straight to the end and skip the right side entirely
-        self.emit(f"bnez {left_reg}, {end_label}")
+        self.emit(f"beqz {left_reg}, {skip_label}")
+        self.emit(f"j {end_label}")
+        self.emit_label(skip_label)
 
         # if we didn't jump, left is false so evaluate the right side
         self.preorder(node[1])
         right_reg = node[1].reg
 
-        # the final answer is on the right side is
+        # the final answer is whatever the right side is
         self.emit(f"move {left_reg}, {right_reg}")
         self.free_reg(right_reg)
 
@@ -461,7 +500,7 @@ class CodeGen(cpsc411.ASTTraversal):
         
         raw_str = raw_str.replace('\\t', '\\t')    
         raw_str = raw_str.replace('\\n', '\\n')    
-        raw_str = raw_str.replace("\\'", "'")     
+        raw_str = raw_str.replace("\\'", "'")      
         raw_str = raw_str.replace('\\"', '\\"')
         
         # put the quotes back on and write to memory
@@ -553,7 +592,6 @@ class CodeGen(cpsc411.ASTTraversal):
         node.reg = left
 
     def n_exprStmt_exit(self, node):
-        # intercept standalone expressions (like "a + b;") so we don't leak a register
         child = node[0]
         if hasattr(child, 'reg') and child.reg:
             self.free_reg(child.reg)
@@ -609,7 +647,7 @@ class CodeGen(cpsc411.ASTTraversal):
         # div calculates both quotient and remainder quietly
         self.emit(f"div {left}, {right}")
         
-        # mfhi grabs the remainder out of the secret HI register
+        # mfhi grabs the remainder out of the secret hi register
         self.emit(f"mfhi {left}")
         
         self.free_reg(right)
