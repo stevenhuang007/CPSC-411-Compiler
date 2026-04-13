@@ -227,6 +227,7 @@ class Pass3(cpsc411.ASTTraversal):
             'SUB': { ('int', 'int'): 'int' },
             'MUL': { ('int', 'int'): 'int' },
             'DIV': { ('int', 'int'): 'int' },
+            'MOD': { ('int', 'int'): 'int' },
 
             # relations
             'EQ':  { ('int', 'int'): 'bool', ('bool', 'bool'): 'bool' },
@@ -363,6 +364,7 @@ class Pass3(cpsc411.ASTTraversal):
     def n_SUB(self, node): self._check_table_op(node, 'SUB', '-')
     def n_MUL(self, node): self._check_table_op(node, 'MUL', '*')
     def n_DIV(self, node): self._check_table_op(node, 'DIV', '/')
+    def n_MOD(self, node): self._check_table_op(node, 'MOD', '%')
     def n_UMINUS(self, node): self._check_table_op(node, 'UMINUS', '-')
     def n_EQ(self, node):  self._check_table_op(node, 'EQ', '==')
     def n_NEQ(self, node):  self._check_table_op(node, 'NEQ', '!=')

@@ -22,7 +22,7 @@ class CodeGen(cpsc411.ASTTraversal):
         self.loop_end_labels = [] # stack to track where 'break' should jump to
         
         # pool of temp registers we can use for math and logic
-        self.free_regs = ['$t0', '$t1', '$t2', '$t3'] 
+        self.free_regs = ['$t0', '$t1', '$t2', '$t3','$t4', '$t5', '$t6', '$t7', '$t8', '$t9'] 
 
     # utility & helper methods
     def generate(self):
@@ -108,7 +108,7 @@ class CodeGen(cpsc411.ASTTraversal):
         
         self.free_reg(addr_reg)
         
-        # pass the value up so chained assignments 
+        # pass the value up for chained assignments 
         node.reg = val_reg
         self.prune() # prune so we don't double-evaluate
 
@@ -166,17 +166,26 @@ class CodeGen(cpsc411.ASTTraversal):
         func_declarator = node[0][1]
         if len(func_declarator) > 1:
             formals = func_declarator[1]
+
+            # test 20 - John gave us a free pass on this one since MIPS only has 4 arg registers (too complex to handle more than 4 params)
+            if len(formals) > 4:
+                print("error: out of call registers (MIPS limited to 4 params)", file=sys.stderr)
+                sys.exit(1)
+
             arg_regs = ['$a0', '$a1', '$a2', '$a3']
             for i, formal_node in enumerate(formals):
-                if i < 4:
-                    param_name = formal_node[1].attr
-                    addr_reg = self.allocate_reg()
-                    self.emit(f"la {addr_reg}, V_{param_name}")
-                    self.emit(f"sw {arg_regs[i]}, 0({addr_reg})")
-                    self.free_reg(addr_reg)
+                param_name = formal_node[1].attr
+                addr_reg = self.allocate_reg()
+                self.emit(f"la {addr_reg}, V_{param_name}")
+                self.emit(f"sw {arg_regs[i]}, 0({addr_reg})")
+                self.free_reg(addr_reg)
 
     def n_funcDecl_exit(self, node):
         func_name = node[0][1][0].attr
+        ret_type = node[0][0].attr
+
+        if ret_type != 'void':
+            self.emit("j L_error_noret")
         
         # emit an end label so early returns can jump here
         self.emit_label(f"L_{func_name}_end")
@@ -224,16 +233,20 @@ class CodeGen(cpsc411.ASTTraversal):
         
         # load up to 4 arguments into mips arg registers ($a0-$a3)
         if len(node) > 1:
-            arg_regs = ['$a0', '$a1', '$a2', '$a3']
             actuals = node[1]
+
+            if len(actuals) > 4:
+                print("error: out of call registers (MIPS limited to 4 args)", file=sys.stderr)
+                sys.exit(1)
+                
+            arg_regs = ['$a0', '$a1', '$a2', '$a3']
             for i, arg_node in enumerate(actuals):
-                if i < 4:
-                    self.emit(f"move {arg_regs[i]}, {arg_node.reg}")
+                self.emit(f"move {arg_regs[i]}, {arg_node.reg}")
                 self.free_reg(arg_node.reg)
                 
         # caller-saved registers
         # back up our active $t registers to the stack so the inner func doesn't overwrite our math
-        all_regs = ['$t0', '$t1', '$t2', '$t3']
+        all_regs = ['$t0', '$t1', '$t2', '$t3', '$t4', '$t5', '$t6', '$t7', '$t8', '$t9']
         in_use_regs = [r for r in all_regs if r not in self.free_regs]
         
         if len(in_use_regs) > 0:
@@ -260,8 +273,6 @@ class CodeGen(cpsc411.ASTTraversal):
         node.reg = res_reg
 
     def emit_builtins(self):
-        # mips syscalls need a specific code in $v0 before calling 'syscall'
-        
         self.emit_label("Lprints")
         self.emit("li $v0, 4")   
         self.emit("syscall")
@@ -297,6 +308,18 @@ class CodeGen(cpsc411.ASTTraversal):
         self.emit("li $v0, 12")  
         self.emit("syscall")
         self.emit("jr $ra")
+
+        self.emit_label("L_error_div0")
+        self.data_asm.append('msg_div0: .asciiz "runtime error: division by zero\\n"')
+        self.emit("la $a0, msg_div0")
+        self.emit("jal Lprints")
+        self.emit("j Lhalt")
+
+        self.emit_label("L_error_noret")
+        self.data_asm.append('msg_noret: .asciiz "runtime error: reached end of non-void function without returning\\n"')
+        self.emit("la $a0, msg_noret")
+        self.emit("jal Lprints")
+        self.emit("j Lhalt")
 
     # control flow
     def n_whileStmt(self, node):
@@ -341,10 +364,79 @@ class CodeGen(cpsc411.ASTTraversal):
         self.emit_label(end_label)
         self.prune()
 
+    def n_ifElseStmt(self, node):
+        else_label = f"L_else_{self.label_counter}"
+        end_label = f"L_if_end_{self.label_counter}"
+        self.label_counter += 1
+
+        # jump to the else block if false
+        self.preorder(node[0])
+        cond_reg = node[0].reg
+        self.emit(f"beqz {cond_reg}, {else_label}")
+        self.free_reg(cond_reg)
+
+        # evaluate if body
+        self.preorder(node[1])
+        # skip over the else block when the if body is done
+        self.emit(f"j {end_label}")
+        
+        # evaluate else body
+        self.emit_label(else_label)
+        self.preorder(node[2])
+        
+        self.emit_label(end_label)
+        self.prune()
+
     def n_breakStmt(self, node):
         # grab the most recent loop's end label and jump to it
         end_label = self.loop_end_labels[-1]
         self.emit(f"j {end_label}")
+
+    def n_AND(self, node):
+        end_label = f"L_and_end_{self.label_counter}"
+        self.label_counter += 1
+
+        # evaluate the left side first
+        self.preorder(node[0])
+        left_reg = node[0].reg
+
+        # jump straight to the end and skip the right side entirely
+        self.emit(f"beqz {left_reg}, {end_label}")
+
+        # if we didn't jump, left is true so evaluate the right side
+        self.preorder(node[1])
+        right_reg = node[1].reg
+
+        # the final answer is on the right side is
+        self.emit(f"move {left_reg}, {right_reg}")
+        self.free_reg(right_reg)
+
+        self.emit_label(end_label)
+        node.reg = left_reg
+        self.prune() 
+
+    def n_OR(self, node):
+        end_label = f"L_or_end_{self.label_counter}"
+        self.label_counter += 1
+
+        # evaluate the left side first
+        self.preorder(node[0])
+        left_reg = node[0].reg
+
+        # jump straight to the end and skip the right side entirely
+        self.emit(f"bnez {left_reg}, {end_label}")
+
+        # if we didn't jump, left is false so evaluate the right side
+        self.preorder(node[1])
+        right_reg = node[1].reg
+
+        # the final answer is on the right side is
+        self.emit(f"move {left_reg}, {right_reg}")
+        self.free_reg(right_reg)
+
+        self.emit_label(end_label)
+        node.reg = left_reg
+        self.prune() 
 
     # literals
     def n_NUMBER_exit(self, node):
@@ -355,10 +447,26 @@ class CodeGen(cpsc411.ASTTraversal):
         node.reg = reg 
 
     def n_STRING_exit(self, node):
-        # strings are huge, gotta store them in the .data section
         label = f"str_{self.string_counter}"
         self.string_counter += 1
-        self.data_asm.append(f"{label}: .asciiz {node.attr}")
+        
+        # strip the outer quotes off the string so we can manipulate the inside
+        raw_str = node.attr[1:-1]
+        
+        # swap literal two-character escape sequences 
+        raw_str = raw_str.replace('\\b', '\\010')  # backspace 
+        raw_str = raw_str.replace('\\f', '\\014')  # form feed 
+        raw_str = raw_str.replace('\\r', '\\015')  # carriage return 
+        raw_str = raw_str.replace('\\\\', '\\\\')
+        
+        raw_str = raw_str.replace('\\t', '\\t')    
+        raw_str = raw_str.replace('\\n', '\\n')    
+        raw_str = raw_str.replace("\\'", "'")     
+        raw_str = raw_str.replace('\\"', '\\"')
+        
+        # put the quotes back on and write to memory
+        clean_str = f'"{raw_str}"'
+        self.data_asm.append(f"{label}: .asciiz {clean_str}")
         
         # pass the memory address of the string up the tree
         reg = self.allocate_reg()
@@ -379,21 +487,21 @@ class CodeGen(cpsc411.ASTTraversal):
     def n_ADD_exit(self, node):
         left = node[0].reg
         right = node[1].reg
-        self.emit(f"add {left}, {left}, {right}")
+        self.emit(f"addu {left}, {left}, {right}")
         self.free_reg(right) # right side consumed, throw back to pool
         node.reg = left      # pass left side up holding the new answer
 
     def n_SUB_exit(self, node):
         left = node[0].reg
         right = node[1].reg
-        self.emit(f"sub {left}, {left}, {right}")
+        self.emit(f"subu {left}, {left}, {right}")
         self.free_reg(right)
         node.reg = left
 
     def n_UMINUS_exit(self, node):
         reg = node[0].reg
         # neg negates a single register (like 5 to -5)
-        self.emit(f"neg {reg}, {reg}")
+        self.emit(f"subu {reg}, $zero, {reg}")
         node.reg = reg
 
     def n_AND_exit(self, node):
@@ -449,3 +557,74 @@ class CodeGen(cpsc411.ASTTraversal):
         child = node[0]
         if hasattr(child, 'reg') and child.reg:
             self.free_reg(child.reg)
+    
+    def n_NEQ_exit(self, node):
+        left = node[0].reg
+        right = node[1].reg
+        # sne sets left to 1 if left != right, else 0
+        self.emit(f"sne {left}, {left}, {right}")
+        self.free_reg(right)
+        node.reg = left
+
+    def n_GT_exit(self, node):
+        left = node[0].reg
+        right = node[1].reg
+        # sgt sets left to 1 if left > right, else 0
+        self.emit(f"sgt {left}, {left}, {right}")
+        self.free_reg(right)
+        node.reg = left
+
+    def n_DIV_exit(self, node):
+        left = node[0].reg
+        right = node[1].reg
+        
+        ok_label = f"L_div_ok_{self.label_counter}"
+        end_label = f"L_div_end_{self.label_counter}"
+        self.label_counter += 1
+
+        # division by zero
+        self.emit(f"beqz {right}, L_error_div0")
+
+        # minint / -1 overflows in 2's complement because it tries to flip the sign but there's no positive counterpart 
+        temp = self.allocate_reg()
+        self.emit(f"li {temp}, -1")
+        self.emit(f"bne {right}, {temp}, {ok_label}") 
+        self.emit(f"lui {temp}, 0x8000")
+        self.emit(f"bne {left}, {temp}, {ok_label}") 
+        self.emit(f"j {end_label}") 
+        
+        self.emit_label(ok_label)
+        self.emit(f"div {left}, {right}")
+        self.emit(f"mflo {left}")
+        self.emit_label(end_label)
+        
+        self.free_reg(temp)
+        self.free_reg(right)
+        node.reg = left
+
+    def n_MOD_exit(self, node):
+        left = node[0].reg
+        right = node[1].reg
+        
+        # div calculates both quotient and remainder quietly
+        self.emit(f"div {left}, {right}")
+        
+        # mfhi grabs the remainder out of the secret HI register
+        self.emit(f"mfhi {left}")
+        
+        self.free_reg(right)
+        node.reg = left
+
+    def n_MUL_exit(self, node):
+        left = node[0].reg
+        right = node[1].reg
+        # mips 'mul' handles the math and puts it right into the left register
+        self.emit(f"mul {left}, {left}, {right}")
+        self.free_reg(right)
+        node.reg = left
+
+    def n_NOT_exit(self, node):
+        reg = node[0].reg
+        # seq against $zero perfectly flips 1 to 0, and 0 to 1
+        self.emit(f"seq {reg}, {reg}, $zero")
+        node.reg = reg

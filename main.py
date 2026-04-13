@@ -92,6 +92,7 @@ multiplicativeexpression / 1 : $1
 
 additiveexpression / 3 with '+' : ADD($1, $3)
 additiveexpression / 3 with '-' : SUB($1, $3)
+multiplicativeexpression / 3 with '%' : MOD($1, $3)
 additiveexpression / 1 : $1
 
 equalityexpression / 3 with '==' : EQ($1, $3)
