@@ -44,7 +44,8 @@ class CodeGen(cpsc411.ASTTraversal):
 
     def free_reg(self, reg):
         # throw the register back in the pool so we can reuse it
-        self.free_regs.append(reg) 
+        if reg not in self.free_regs:
+            self.free_regs.append(reg)
 
     def emit(self, instruction):
         # helper to keep our mips instructions indented and clean
@@ -152,6 +153,7 @@ class CodeGen(cpsc411.ASTTraversal):
             val_reg = self.allocate_reg()
             self.emit(f"lw {val_reg}, V_{var_name}")
             self.emit(f"sw {val_reg}, {i * 4}($sp)")
+            self.emit(f"sw $zero, V_{var_name}")
             self.free_reg(val_reg)
 
         # move the incoming arguments from $a0-$a3 into memory
@@ -328,13 +330,13 @@ class CodeGen(cpsc411.ASTTraversal):
         self.emit("jr $ra")
 
         self.emit_label("L_error_div0")
-        self.data_asm.append('msg_div0: .asciiz "runtime error: division by zero\\n"')
+        self.data_asm.append('msg_div0: .asciiz "error: division by zero\\n"')
         self.emit("la $a0, msg_div0")
         self.emit("jal Lprints")
         self.emit("j Lhalt")
 
         self.emit_label("L_error_noret")
-        self.data_asm.append('msg_noret: .asciiz "runtime error: reached end of non-void function without returning\\n"')
+        self.data_asm.append('msg_noret: .asciiz "error: function must return a value\\n"')
         self.emit("la $a0, msg_noret")
         self.emit("jal Lprints")
         self.emit("j Lhalt")
@@ -428,17 +430,14 @@ class CodeGen(cpsc411.ASTTraversal):
 
     def n_AND(self, node):
         end_label = f"L_and_end_{self.label_counter}"
-        skip_label = f"L_skip_{self.label_counter}"
         self.label_counter += 1
 
         # evaluate the left side first
         self.preorder(node[0])
         left_reg = node[0].reg
 
-        # mips 16-bit branch overflow fix
-        self.emit(f"bnez {left_reg}, {skip_label}")
-        self.emit(f"j {end_label}")
-        self.emit_label(skip_label)
+        # if left is false, jump straight to the end 
+        self.emit(f"beqz {left_reg}, {end_label}")
 
         # if we didn't jump, left is true so evaluate the right side
         self.preorder(node[1])
@@ -450,20 +449,18 @@ class CodeGen(cpsc411.ASTTraversal):
 
         self.emit_label(end_label)
         node.reg = left_reg
-        self.prune() 
+        self.prune()
 
     def n_OR(self, node):
         end_label = f"L_or_end_{self.label_counter}"
-        skip_label = f"L_skip_{self.label_counter}"
         self.label_counter += 1
 
         # evaluate the left side first
         self.preorder(node[0])
         left_reg = node[0].reg
 
-        self.emit(f"beqz {left_reg}, {skip_label}")
-        self.emit(f"j {end_label}")
-        self.emit_label(skip_label)
+        # if left is true, jump straight to the end 
+        self.emit(f"bnez {left_reg}, {end_label}")
 
         # if we didn't jump, left is false so evaluate the right side
         self.preorder(node[1])
@@ -475,7 +472,7 @@ class CodeGen(cpsc411.ASTTraversal):
 
         self.emit_label(end_label)
         node.reg = left_reg
-        self.prune() 
+        self.prune()
 
     # literals
     def n_NUMBER_exit(self, node):
@@ -496,7 +493,7 @@ class CodeGen(cpsc411.ASTTraversal):
         raw_str = raw_str.replace('\\b', '\\010')  # backspace 
         raw_str = raw_str.replace('\\f', '\\014')  # form feed 
         raw_str = raw_str.replace('\\r', '\\015')  # carriage return 
-        raw_str = raw_str.replace('\\\\', '\\\\')
+        raw_str = raw_str.replace('\\\\', '\\')
         
         raw_str = raw_str.replace('\\t', '\\t')    
         raw_str = raw_str.replace('\\n', '\\n')    
